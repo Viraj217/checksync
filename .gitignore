@@ -1,0 +1,19 @@
+# .NET build output
+[Bb]in/
+[Oo]bj/
+
+# Published Windows application
+/app/
+
+# IDE files
+.vs/
+*.user
+*.suo
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Gradle
+.gradle/
+**/build/
