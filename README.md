@@ -35,3 +35,7 @@ You can then remove the app folder. Keep the local profile until any pending ans
 Expand a Windows check-in notification to type your activity, then click an intention to save immediately. Click Can't recall to save without typing. Clicking the notification body opens the full form, including the optional note. Replies are bound to the original slot and use the same durable offline save as the form.
 
 Delivery counts cover answers saved on this Windows profile. Offline means saved locally and awaiting export. Awaiting sync means exported but awaiting confirmation. Synced means the local Syncthing API has reported the same complete file version on another device. CheckSync remembers that confirmation when the peer disconnects.
+
+## Journal acknowledgments
+
+Linux publishes verified answer UUIDs in `state.json` under `imported`. CheckSync removes acknowledged payloads from its local queue and received archive before attempting export. Delivery counts show these local submissions as journaled. On first connection to an upgraded Linux state, CheckSync announces cleanup support. Linux enables exchange cleanup when both Windows and Android have announced support.

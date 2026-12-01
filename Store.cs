@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 
 record Rule(string since,string start,string end,int minutes,bool nudge);
-record State(int version,Rule[] schedule,string[] completed);
+record State(int version,Rule[] schedule,string[] completed,string[]? imported=null,string[]? cleanupClients=null);
 record Answer(string slot,string activity,string flag,string note,string answered);
 record Window(string? Slot,string? Next, DateTime? End);
 class Store(string home,string folder)
@@ -42,20 +42,25 @@ class Store(string home,string folder)
         }finally{File.Delete(tmp);}
     }
     State? state; string? cached;
+    HashSet<string> importedFiles=[];
+    public IEnumerable<string> AwaitingPeer=>Exported.Except(Confirmed).Except(importedFiles);
     public string Warning="";
     public readonly Dictionary<string,Answer> Local=new(), Remote=new();
     public readonly HashSet<string> Ready=new();
     readonly string cache=Path.Combine(home,"state.json");
     readonly HashSet<string> savedNames=[];
+    readonly HashSet<string> readyFiles=[];
     public readonly HashSet<string> Exported=[];
     public readonly HashSet<string> Confirmed=[];
     bool statusLoaded;
     string StatusPath=>Path.Combine(home,"delivery.json");
     public string DeliveryCounts {
         get {
-            int synced=savedNames.Count(Confirmed.Contains);
-            int waiting=savedNames.Count(name=>Exported.Contains(name)&&!Confirmed.Contains(name));
-            return $"{synced} synced   ·   {savedNames.Count-synced-waiting} offline   ·   {waiting} awaiting sync";
+            int journaled=savedNames.Count(importedFiles.Contains);
+            int synced=savedNames.Count(name=>Confirmed.Contains(name)&&!importedFiles.Contains(name));
+            int waiting=savedNames.Count(name=>Exported.Contains(name)&&!Confirmed.Contains(name)&&!importedFiles.Contains(name));
+            var counts=$"{synced} synced   ·   {savedNames.Count-journaled-synced-waiting} offline   ·   {waiting} awaiting sync";
+            return journaled==0?counts:$"{journaled} journaled   ·   {counts}";
         }
     }
     void WriteDelivery()=>Atomic(StatusPath,JsonSerializer.Serialize(new[]{Exported.ToArray(),Confirmed.ToArray()}),true);
@@ -67,6 +72,7 @@ class Store(string home,string folder)
     public string ExchangeFolder=>folder;
     public string Marker=>Path.Combine(home,"last-notified");
     public Window At(DateTime t)=>Current(state,t);
+    public bool Journaled(string slot)=>state?.completed.Contains(slot)==true;
     public bool Done(string s)=>Local.ContainsKey(s)||Remote.ContainsKey(s)||state?.completed.Contains(s)==true;
     public (string? Slot, Answer? Details) Latest(DateTime now){
         var cutoff=Stamp(now);
@@ -86,7 +92,14 @@ class Store(string home,string folder)
             prior=r.since;
         }
         foreach(var s in v.completed)Parse(s);
+        var imports=new HashSet<string>();
+        foreach(var id in v.imported ?? []){
+            if(!Guid.TryParseExact(id,"D",out var uuid)||uuid.ToString()!=id)
+                throw new InvalidDataException("Invalid journal receipt");
+            imports.Add($"answer-{id}.json");
+        }
         if(synced)Atomic(cache,raw,true);
+        importedFiles=imports;
         cached=raw;state=v;
     }
     static Answer Read(string path){
@@ -105,26 +118,47 @@ class Store(string home,string folder)
                 var sets=JsonSerializer.Deserialize<string[][]>(File.ReadAllText(StatusPath));
                 if(sets is {Length:2}){Exported.UnionWith(sets[0]);Confirmed.UnionWith(sets[1]);}
             }
+            savedNames.UnionWith(Exported);
             statusLoaded=true;
         }
         if(state==null && File.Exists(cache))try{Load(cache,false);}catch(Exception e){Warning=e.Message;}
-        try{Load(Path.Combine(folder,"state.json"),true);}catch{Warning="Waiting for valid sync state";}
+        try{
+            Load(Path.Combine(folder,"state.json"),true);
+            if(state?.imported!=null && state.cleanupClients?.Contains("windows")!=true){
+                var marker=Path.Combine(folder,"cleanup-ready-windows.txt");
+                if(!File.Exists(marker))Atomic(marker,"1");
+            }
+        }catch{Warning="Waiting for valid sync state";}
         foreach(var p in Files(home)){
-            var a=Read(p);Local[a.slot]=a;savedNames.Add(Path.GetFileName(p));
-            if(Ready.Contains(a.slot))continue;
+            var name=Path.GetFileName(p);
+            var a=Read(p);
+            savedNames.Add(name);
+            if(importedFiles.Contains(name)){
+                Exported.Add(name);
+                WriteDelivery();
+                File.Delete(p);
+                if(Local.GetValueOrDefault(a.slot)==a)Local.Remove(a.slot);
+                continue;
+            }
+            Local[a.slot]=a;
+            if(readyFiles.Contains(name))continue;
             try{
                 var target=Path.Combine(folder,Path.GetFileName(p));var raw=File.ReadAllText(p);
                 if(!File.Exists(target))Atomic(target,raw);
                 if(raw!=File.ReadAllText(target))throw new IOException("Conflicting sync file");
                 if(Exported.Add(Path.GetFileName(p)))WriteDelivery();
+                readyFiles.Add(name);
                 Ready.Add(a.slot);
             }catch(Exception e){Warning="Export pending: "+e.Message;}
         }
         var archive=Path.Combine(home,"received");Directory.CreateDirectory(archive);
-        if(Remote.Count==0)foreach(var p in Files(archive)){var a=Read(p);Remote[a.slot]=a;}
+        foreach(var p in Files(archive)){
+            if(importedFiles.Contains(Path.GetFileName(p))){File.Delete(p);continue;}
+            var a=Read(p);Remote[a.slot]=a;
+        }
         try{foreach(var p in Files(folder)){
             var dest=Path.Combine(archive,Path.GetFileName(p));
-            if(File.Exists(dest)||File.Exists(Path.Combine(home,Path.GetFileName(p))))continue;
+            if(importedFiles.Contains(Path.GetFileName(p))||File.Exists(dest)||File.Exists(Path.Combine(home,Path.GetFileName(p))))continue;
             try{var a=Read(p);Atomic(dest,JsonSerializer.Serialize(a));Remote[a.slot]=a;}catch{ /* Syncthing may still be replacing this file. */ }
         }}catch(IOException){}catch(UnauthorizedAccessException){}
     }

@@ -54,6 +54,16 @@ class Checks{
     File.WriteAllText(remoteFile,"{");db.Refresh();Check(!db.Done(remote.slot),"partial delivery ignored");
     File.WriteAllText(remoteFile,JsonSerializer.Serialize(remote));db.Refresh();db.Refresh();Check(db.Done(remote.slot),"remote completion and repeat delivery");
     File.WriteAllText(Path.Combine(folder,"state.json"),"{");db.Refresh();Check(db.At(fixedTime).Slot==slot,"partial state retains cache");
+    var localName=Path.GetFileName(Directory.GetFiles(home,"answer-*.json").Single());
+    var remoteName=Path.GetFileName(remoteFile);
+    Publish(state with{completed=[slot,remote.slot], imported=[localName[7..^5],remoteName[7..^5]]});
+    File.Delete(Path.Combine(folder,localName));
+    db=new Store(home,folder);db.Refresh();
+    Check(File.Exists(Path.Combine(folder,"cleanup-ready-windows.txt")),"announces cleanup support");
+    Check(!File.Exists(Path.Combine(home,localName))&&!File.Exists(Path.Combine(folder,localName)),"acknowledged local answer retired before re-export");
+    Check(!File.Exists(Path.Combine(home,"received",remoteName)),"acknowledged remote archive retired");
+    db=new Store(home,folder);db.Refresh();
+    Check(db.Journaled(slot)&&db.DeliveryCounts.StartsWith("1 journaled")&&!db.AwaitingPeer.Any(),"journal status survives restart");
     var now=Store.Now();Check(Math.Abs((now-DateTime.UtcNow).TotalMinutes-330)<0.1,"India timezone");
     Publish(new State(1,[new(Store.Stamp(now.AddDays(-1)),"00:00","23:59",5,true)],[]));
     var uiStore=new Store(Path.Combine(root,"ui"),folder);using var c=new Client(uiStore);c.Open();Application.DoEvents();

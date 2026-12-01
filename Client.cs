@@ -177,7 +177,7 @@ class Client:ApplicationContext
     }
     async void CheckDelivery(){
         if(checkingDelivery||DateTime.UtcNow<nextDeliveryCheck)return;
-        var pending=db.Exported.Except(db.Confirmed).ToArray();
+        var pending=db.AwaitingPeer.ToArray();
         if(pending.Length==0)return;
         checkingDelivery=true;nextDeliveryCheck=DateTime.UtcNow.AddSeconds(15);
         try{
@@ -197,6 +197,7 @@ class Client:ApplicationContext
         if(writable)text=$"Check in now · {Math.Ceiling((w.End!.Value-now).TotalMinutes)} min left";
         else if(slot!=null && db.Local.TryGetValue(slot,out var a))
             text="Saved at "+a.answered[11..]+" IST\n"+a.activity+"  ·  "+a.flag+"\n"+(db.Ready.Contains(slot)?"Ready for Syncthing":"Saved on this device");
+        else if(slot!=null && db.Journaled(slot))text="Recorded in journal · "+slot[11..]+" IST";
         else if(slot!=null)text="Completed on another device"+(db.Remote.TryGetValue(slot,out var remote)?"\n"+remote.activity+"  ·  "+remote.flag:"");
         else text=w.Next==null?"Waiting for a valid schedule":"Between check-ins";
         var shell=DesktopCard.ShellView();
